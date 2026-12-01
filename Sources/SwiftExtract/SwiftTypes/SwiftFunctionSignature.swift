@@ -359,17 +359,34 @@ extension SwiftFunctionSignature {
     lookupContext: SwiftTypeLookupContext
   ) throws {
 
+    guard let binding = varNode.bindings.first, varNode.bindings.count == 1 else {
+      throw SwiftFunctionTranslationError.multipleBindings(varNode)
+    }
+    try self.init(
+      varNode,
+      binding: binding,
+      isSet: isSet,
+      enclosingType: enclosingType,
+      lookupContext: lookupContext
+    )
+  }
+
+  /// Translates the accessor of one binding of a variable declaration, such
+  /// as `b` in `var a: Int, b: String`.
+  public init(
+    _ varNode: VariableDeclSyntax,
+    binding: PatternBindingSyntax,
+    isSet: Bool,
+    enclosingType: SwiftType?,
+    lookupContext: SwiftTypeLookupContext
+  ) throws {
     self.selfParameter = try Self.variableSelfParameter(
       for: DeclSyntax(varNode),
       enclosingType: enclosingType,
       isSet: isSet
     )
 
-    guard let binding = varNode.bindings.first, varNode.bindings.count == 1 else {
-      throw SwiftFunctionTranslationError.multipleBindings(varNode)
-    }
-
-    guard let varTypeNode = binding.typeAnnotation?.type else {
+    guard let varTypeNode = varNode.typeAnnotation(of: binding)?.type else {
       throw SwiftFunctionTranslationError.missingTypeAnnotation(varNode)
     }
     let valueType = try SwiftType(varTypeNode, lookupContext: lookupContext)
@@ -534,6 +551,25 @@ extension SwiftFunctionSignature {
 }
 
 extension VariableDeclSyntax {
+  /// The type annotation that applies to `binding`.
+  ///
+  /// A binding without an annotation or an initial value takes the annotation
+  /// of the next binding, as `a` does in `var a, b: Int`.
+  public func typeAnnotation(of binding: PatternBindingSyntax) -> TypeAnnotationSyntax? {
+    guard let index = bindings.firstIndex(where: { $0.id == binding.id }) else {
+      return binding.typeAnnotation
+    }
+    for candidate in bindings[index...] {
+      if let typeAnnotation = candidate.typeAnnotation {
+        return typeAnnotation
+      }
+      if candidate.initializer != nil || candidate.accessorBlock != nil {
+        return nil
+      }
+    }
+    return nil
+  }
+
   /// Determine what operations (i.e. get and/or set) supported in this `VariableDeclSyntax`
   ///
   /// - Parameters:
