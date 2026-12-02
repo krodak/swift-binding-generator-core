@@ -458,44 +458,45 @@ final class SwiftAnalysisVisitor {
       return
     }
 
-    guard let binding = node.bindings.first else {
-      return
-    }
-
-    let varName = "\(binding.pattern.trimmed)"
-
     self.log.debug("Import variable: \(node.kind) '\(node.qualifiedNameForDebug)'")
 
-    do {
-      let supportedAccessors = node.supportedAccessorKinds(
-        binding: binding,
-        minimumAccessLevel: config.effectiveMinimumInputAccessLevelMode,
-      )
-      if supportedAccessors.contains(.get) {
-        try importAccessor(
-          from: DeclSyntax(node),
-          in: typeContext,
-          kind: .getter,
-          name: varName,
+    for binding in node.bindings {
+      let varName = "\(binding.pattern.trimmed)"
+      do {
+        let supportedAccessors = node.supportedAccessorKinds(
+          binding: binding,
+          minimumAccessLevel: config.effectiveMinimumInputAccessLevelMode,
+        )
+        if supportedAccessors.contains(.get) {
+          try importAccessor(
+            from: DeclSyntax(node),
+            binding: binding,
+            in: typeContext,
+            kind: .getter,
+            name: varName,
+            sourceFilePath: sourceFilePath,
+          )
+        }
+        if supportedAccessors.contains(.set) {
+          try importAccessor(
+            from: DeclSyntax(node),
+            binding: binding,
+            in: typeContext,
+            kind: .setter,
+            name: varName,
+            sourceFilePath: sourceFilePath,
+          )
+        }
+      } catch {
+        self.reportSkipped(
+          node,
+          name: node.bindings.count == 1
+            ? node.qualifiedNameForDebug
+            : (node.ancestorDecl.map { $0.qualifiedNameForDebug + "." } ?? "") + varName,
           sourceFilePath: sourceFilePath,
+          error: error
         )
       }
-      if supportedAccessors.contains(.set) {
-        try importAccessor(
-          from: DeclSyntax(node),
-          in: typeContext,
-          kind: .setter,
-          name: varName,
-          sourceFilePath: sourceFilePath,
-        )
-      }
-    } catch {
-      self.reportSkipped(
-        node,
-        name: "\(node.qualifiedNameForDebug)",
-        sourceFilePath: sourceFilePath,
-        error: error
-      )
     }
   }
 
@@ -614,6 +615,7 @@ final class SwiftAnalysisVisitor {
 
   private func importAccessor(
     from node: DeclSyntax,
+    binding: PatternBindingSyntax? = nil,
     in typeContext: ExtractedNominalType?,
     kind: SwiftAPIKind,
     name: String,
@@ -623,8 +625,12 @@ final class SwiftAnalysisVisitor {
 
     switch node.as(DeclSyntaxEnum.self) {
     case .variableDecl(let varNode):
+      guard let binding = binding ?? varNode.bindings.first else {
+        return
+      }
       signature = try SwiftFunctionSignature(
         varNode,
+        binding: binding,
         isSet: kind == .setter,
         enclosingType: typeContext?.swiftType,
         lookupContext: analyzer.lookupContext,
